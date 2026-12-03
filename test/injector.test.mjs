@@ -15,6 +15,8 @@ const supervisorSource = await readFile(
 const packageJson = JSON.parse(
   await readFile(new URL("../package.json", import.meta.url), "utf8"),
 );
+const capnwebSource = await readFile(new URL("../scripts/capnweb-dist.js", import.meta.url), "utf8");
+const prepareTauriSource = await readFile(new URL("../scripts/prepare-tauri-app.mjs", import.meta.url), "utf8");
 
 test("the resident injector authenticates its launcher-managed Taskboard service", () => {
   assert.match(supervisorSource, /function createTaskboardSupervisor/);
@@ -93,6 +95,11 @@ test("the CDP bridge exposes only the fixed Taskboard automation operations", ()
   assert.match(source, /reconcileTaskboardAutomation/);
   assert.match(runtimeSource, /request\.action === "automation"/);
   assert.match(source, /function requestCodexAutomationViaCdp/);
+  assert.match(source, /function requestNativeCodexAutomation/);
+  assert.match(source, /connect-app-host/);
+  assert.match(source, /newMessagePortRpcSession/);
+  assert.match(source, /host\?\.services\?\.localAutomations/);
+  assert.match(source, /HTTP requests must use the HTTP fetch service\./);
   assert.match(source, /new Set\(\[\s*"list-automations",\s*"automation-create",\s*"automation-update",\s*\]\)/);
   assert.match(source, /bridge\.sendMessageFromView\(\{\s*type: "fetch",\s*requestId,/);
   assert.match(source, /method: "POST"/);
@@ -104,17 +111,47 @@ test("the CDP bridge exposes only the fixed Taskboard automation operations", ()
   assert.match(source, /message\.bodyJsonString/);
   assert.doesNotMatch(source, /automation-delete/);
   assert.doesNotMatch(source, /automations\.toml/);
+  assert.match(source, /\["ssh-import", "no-auto-claim"\]/);
 });
 
-test("passive automation policy keeps idle pauses and only resumes quota pauses", () => {
+test("remote auto-claim skips imported and explicitly excluded tasks", () => {
+  const eligibilitySource = source.slice(
+    source.indexOf("function eligibleRemoteAutomationTask"),
+    source.indexOf("function remoteAutomationSnapshot"),
+  );
+  const eligibleRemoteAutomationTask = vm.runInNewContext(`(${eligibilitySource})`);
+  const task = {
+    status: "todo",
+    archivedAt: null,
+    threadId: null,
+    threadBinding: null,
+    labels: [],
+    relations: { blockedBy: [] },
+  };
+  assert.equal(eligibleRemoteAutomationTask(task), true);
+  assert.equal(eligibleRemoteAutomationTask({ ...task, labels: ["ssh-import"] }), false);
+  assert.equal(eligibleRemoteAutomationTask({ ...task, labels: ["NO-AUTO-CLAIM"] }), false);
+});
+
+test("the vendored app-host client is loadable and included in packaged resources", () => {
+  assert.match(capnwebSource, /MIT License/);
+  const client = new Function(`${capnwebSource}\nreturn { newMessagePortRpcSession };`)();
+  assert.equal(typeof client.newMessagePortRpcSession, "function");
+  assert.match(prepareTauriSource, /"capnweb-dist\.js"/);
+  assert.match(source, /readFile\(new URL\("\.\/capnweb-dist\.js", import\.meta\.url\)/);
+});
+
+test("automatic policy checks do not override the user's claim switch", () => {
   assert.match(source, /taskboardAutomationPolicyOperation/);
   assert.match(source, /previousQuotaState: current\.quota\?\.state/);
   assert.match(source, /enqueueQuotaPolicyMutation\(record, rpc, \{ explicit: true \}\)/);
-  assert.match(
-    source,
-    /!explicit && result\.operation === "list" && result\.item\?\.status === "PAUSED"/,
+  const mutationSource = source.slice(
+    source.indexOf("function enqueueQuotaPolicyMutation"),
+    source.indexOf("async function updateAndApplyQuotaPolicy"),
   );
-  assert.match(source, /enabledByUser: false/);
+  assert.doesNotMatch(mutationSource, /current\.request = \{ \.\.\.current\.request, enabledByUser: false \}/);
+  assert.match(source, /operation === "ensure-active" \|\| operation === "pause"/);
+  assert.match(source, /reconcileTaskboardAutomation\(\{ \.\.\.request, operation \}, rpc\)/);
   assert.match(source, /record\.quota \? \{ quota: record\.quota \} : \{\}/);
 });
 

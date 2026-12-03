@@ -264,6 +264,7 @@ export interface AiChatCatalog {
   models: AiChatModel[];
   skills: AiChatSkill[];
   sandboxes: string[];
+  available?: boolean;
 }
 
 export interface AiChatOrigin {

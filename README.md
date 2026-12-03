@@ -60,6 +60,10 @@ npm run taskctl -- issue create \
 
 Use `npm link` if you want `taskctl` on your shell path. Set `CODEX_TASKBOARD_URL` to point the CLI at another local or LAN service. Cloud deployments are configured through the **loopback companion** (device-local loopback service for auth and path mapping—not a chat persona) with `taskctl cloud login`.
 
+## Exclude a task from SSH auto-claim
+
+Add the `no-auto-claim` label to keep a task in `todo` without the SSH/remote Codex auto-claim runner picking it up. New projects include this label by default. In an existing project, create it from the task label picker if it is not listed. Removing the label makes the task eligible again under the usual remote auto-claim rules. The label does not affect local auto-claim or manual work.
+
 ## Install the Codex Skill
 
 Copy or symlink `skills/manage-taskboard` into the Codex skills directory, then start a new Codex task:

@@ -12,7 +12,7 @@ import {
 
 const source = await readFile(new URL("../scripts/codex-injector.mjs", import.meta.url), "utf8");
 const policySource = source.slice(
-  source.indexOf("function usesLegacyRemoteAutomation"),
+  source.indexOf("function remoteAutomationItem"),
   source.indexOf("function storedAutomationPolicy"),
 );
 const request = {
@@ -23,7 +23,7 @@ const request = {
   intervalMinutes: 5, model: "test-model", reasoningEffort: "high",
 };
 
-function host() {
+function host(policyRequest = request, { automationExists = true } = {}) {
   const tasks = [{
     id: "waiting", projectId: "preview", version: 1, title: "Waiting task",
     description: "Wait for approval", status: "todo", archivedAt: null,
@@ -33,9 +33,12 @@ function host() {
   const calls = [];
   let decisions = 0;
   let allowed = false;
-  let item = { ...buildTaskboardAutomationSpec(request), id: request.automationId, status: "ACTIVE" };
-  const record = { request, version: 1 };
-  const records = new Map([[request.taskboardProjectId, record]]);
+  let decisionError = null;
+  let item = automationExists
+    ? { ...buildTaskboardAutomationSpec(policyRequest), id: policyRequest.automationId, status: "ACTIVE" }
+    : null;
+  const record = { request: policyRequest, version: 1 };
+  const records = new Map([[policyRequest.taskboardProjectId, record]]);
   const api = vm.runInNewContext(`(() => {
     ${policySource}
     return { applyTaskboardAutomationPolicy, evaluateLocalAutomationTodos };
@@ -58,13 +61,15 @@ function host() {
       assert.equal(task.status, "todo");
       assert.equal(latestComments.at(-1).body, comments.at(-1).body);
       decisions += 1;
+      if (decisionError) throw decisionError;
       return allowed;
     },
   });
   const rpc = async (method, body) => {
-    if (method === "list-automations") return { items: [item] };
-    assert.equal(method, "automation-update");
+    if (method === "list-automations") return { items: item ? [item] : [] };
+    assert.ok(["automation-create", "automation-update"].includes(method));
     item = { ...item, ...body };
+    if (!item.id) item.id = "created-cron";
     return { item };
   };
   return {
@@ -72,9 +77,10 @@ function host() {
     get item() { return item; },
     get decisions() { return decisions; },
     allow() { allowed = true; },
+    failDecision(error = new Error("judge unavailable")) { decisionError = error; },
     evaluate: () => api.evaluateLocalAutomationTodos(record),
     async check(evaluatedTodoGate) {
-      const result = await api.applyTaskboardAutomationPolicy(request, rpc, () => true, {
+      const result = await api.applyTaskboardAutomationPolicy(policyRequest, rpc, () => true, {
         previousTodoGate: record.todoGate, evaluatedTodoGate,
       });
       record.todoGate = result.todoGate;
@@ -123,4 +129,23 @@ test("waiting todos do not suspend a bound in-progress conversation", async () =
   h.tasks.pop();
   assert.equal((await h.check()).idleReason, "checking-todos");
   assert.equal(h.item.status, "PAUSED");
+});
+
+test("remote automation is reconciled through the local Codex host", async () => {
+  const remoteRequest = { ...request, codexProjectKind: "remote", codexHostId: "ssh-host" };
+  delete remoteRequest.codexProjects;
+  const h = host(remoteRequest, { automationExists: false });
+  const result = await h.check();
+  assert.equal(result.operation, "ensure-active");
+  assert.equal(h.item.id, "created-cron");
+  assert.equal(h.item.executionEnvironment, "local");
+});
+
+test("a non-quota decision failure still lets the automation prompt inspect the todo", async () => {
+  const h = host();
+  await h.check();
+  h.failDecision();
+  const evaluated = await h.evaluate();
+  assert.equal(evaluated.state, "start");
+  assert.equal(h.tasks[0].status, "todo");
 });

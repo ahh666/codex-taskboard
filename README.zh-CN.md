@@ -60,6 +60,10 @@ npm run taskctl -- issue create \
 
 请运行 `npm link`，以便在 shell 路径中使用 `taskctl`。设置 `CODEX_TASKBOARD_URL`，可让 CLI 指向另一个本地或局域网服务。云端部署通过**回环 companion**（本机 loopback 配套服务，不是「伴侣」）使用 `taskctl cloud login` 配置。
 
+## 让议题跳过 SSH 自动认领
+
+为议题添加 `no-auto-claim` 标签，可让它继续保留在 `todo`，同时跳过 SSH 远程 Codex 自动认领。新建项目默认包含该标签；已有项目可在议题标签选择器中创建。移除标签后，议题会按其他远程认领条件重新参与自动认领。该标签不影响本地自动认领或手动处理。
+
 ## 安装 Codex Skill
 
 将 `skills/manage-taskboard` 复制或符号链接到 Codex Skill 目录，然后启动一个新的 Codex 任务：
