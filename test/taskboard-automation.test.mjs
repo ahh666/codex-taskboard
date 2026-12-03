@@ -11,6 +11,7 @@ import {
   reconcileTaskboardAutomation,
   taskboardAutomationPolicyOperation,
 } from "../shared/taskboard-automation.mjs";
+import { DEFAULT_LABEL_NAMES } from "../shared/domain.mjs";
 
 const baseRequest = {
   id: "host-request-1",
@@ -159,6 +160,7 @@ test("the stable name and generated prompt are project-scoped and encode the cla
   assert.match(prompt, /ppt-skill/);
   assert.match(prompt, /\/Users\/example\/Documents\/ppt-skill/);
   assert.match(prompt, /每次仅处理一个符合依赖条件的 todo/);
+  assert.match(prompt, /跳过带 ssh-import 标签的议题/);
   assert.match(prompt, /issue get/);
   assert.match(prompt, /comment list/);
   assert.match(prompt, /最新 version/);
@@ -274,7 +276,7 @@ test("the generated cron spec uses the selected whitelisted local Codex options"
   });
 });
 
-test("passive policy checks resume only after quota recovery", () => {
+test("a host-paused automation resumes while the user switch remains enabled", () => {
   const passiveAvailable = {
     explicit: false,
     previousQuotaState: "available",
@@ -286,14 +288,14 @@ test("passive policy checks resume only after quota recovery", () => {
       { ...baseRequest, quotaAware: true },
       passiveAvailable,
     ),
-    "list",
+    "ensure-active",
   );
   assert.equal(
     taskboardAutomationPolicyOperation(
       { ...baseRequest, quotaAware: true },
       { ...passiveAvailable, quotaState: "unknown" },
     ),
-    "list",
+    "pause",
   );
   assert.equal(
     taskboardAutomationPolicyOperation(
@@ -323,6 +325,10 @@ test("passive policy checks resume only after quota recovery", () => {
     ),
     "pause",
   );
+});
+
+test("new projects include the remote auto-claim opt-out label", () => {
+  assert.ok(DEFAULT_LABEL_NAMES.includes("no-auto-claim"));
 });
 
 test("ensure-active updates a matching automation by id with a complete active spec", async () => {

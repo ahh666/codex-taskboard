@@ -6,14 +6,22 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createTaskboardServer } from "../server/index.mjs";
+import { AI_SANDBOX_MODES } from "../shared/domain.mjs";
 
-async function createServerFixture(host = "127.0.0.1") {
+async function createServerFixture(
+  host = "127.0.0.1",
+  { withCodex = true, failSkillCatalog = false } = {},
+) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "taskboard-ai-server-"));
   const workspacePath = path.join(directory, "workspace");
   await mkdir(workspacePath);
   const workspace = await realpath(workspacePath);
-  const codexExecutable = path.join(directory, "fake-codex.mjs");
-  await writeFile(codexExecutable, `#!/usr/bin/env node
+  const codexExecutable = withCodex
+    ? path.join(directory, "fake-codex.mjs")
+    : path.join(directory, "codex-not-installed");
+  if (withCodex) {
+    await writeFile(codexExecutable, `#!/usr/bin/env node
+const failSkillCatalog = ${JSON.stringify(failSkillCatalog)};
 const args = process.argv.slice(2);
 if (args[0] === "debug") {
   process.stdout.write('{"models":[{"slug":"gpt-real","display_name":"GPT Real","description":"","default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}],"service_tiers":[]}]}');
@@ -23,7 +31,7 @@ if (args[0] === "debug") {
     while ((i=buffer.indexOf("\\n"))>=0) { const line=buffer.slice(0,i); buffer=buffer.slice(i+1);
       if (!line.trim()) continue; const message=JSON.parse(line);
       if (message.id===1) process.stdout.write('{"id":1,"result":{}}\\n');
-      if (message.id===2) process.stdout.write('{"id":2,"result":{"data":[{"skills":[{"name":"real-skill","enabled":true,"scope":"repo","interface":null}]}]}}\\n');
+      if (message.id===2) process.stdout.write(failSkillCatalog ? '{"id":2,"error":{"message":"skills unavailable"}}\\n' : '{"id":2,"result":{"data":[{"skills":[{"name":"real-skill","enabled":true,"scope":"repo","interface":null}]}]}}\\n');
     }
   });
 } else {
@@ -35,7 +43,8 @@ if (args[0] === "debug") {
   });
 }
 `);
-  await chmod(codexExecutable, 0o755);
+    await chmod(codexExecutable, 0o755);
+  }
   const codexStatePath = path.join(directory, "codex-state.json");
   await writeFile(codexStatePath, JSON.stringify({
     "local-projects": { local: { rootPaths: [workspace] } },
@@ -101,6 +110,56 @@ async function request(baseUrl, pathname, options = {}) {
   const text = await response.text();
   return { response, body: text ? JSON.parse(text) : undefined };
 }
+
+test("a missing Codex CLI reports an unavailable catalog instead of a server error", async () => {
+  const fixture = await createServerFixture("127.0.0.1", { withCodex: false });
+  try {
+    const catalog = await request(fixture.baseUrl, "/api/local/ai/catalog?projectId=local");
+    assert.equal(catalog.response.status, 200);
+    assert.equal(catalog.body.available, false);
+    assert.deepEqual(catalog.body.models, []);
+    assert.deepEqual(catalog.body.skills, []);
+    assert.deepEqual(catalog.body.commands, []);
+    assert.deepEqual(catalog.body.sandboxes, AI_SANDBOX_MODES);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("AI catalog errors for unavailable workspaces retain their conflict status", async () => {
+  const fixture = await createServerFixture();
+  try {
+    const project = await request(fixture.baseUrl, "/api/projects", {
+      method: "POST",
+      body: {
+        id: "catalog-missing-workspace",
+        name: "Catalog missing workspace",
+        workspacePath: path.join(fixture.directory, "not-there"),
+      },
+    });
+    assert.equal(project.response.status, 201);
+    const catalog = await request(
+      fixture.baseUrl,
+      "/api/local/ai/catalog?projectId=catalog-missing-workspace",
+    );
+    assert.equal(catalog.response.status, 409);
+    assert.equal(catalog.body.error.code, "PROJECT_WORKSPACE_UNAVAILABLE");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a skills catalog failure leaves the model catalog available", async () => {
+  const fixture = await createServerFixture("127.0.0.1", { failSkillCatalog: true });
+  try {
+    const catalog = await request(fixture.baseUrl, "/api/local/ai/catalog?projectId=local");
+    assert.equal(catalog.response.status, 200);
+    assert.equal(catalog.body.models[0].slug, "gpt-real");
+    assert.deepEqual(catalog.body.skills, []);
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("loopback AI API freezes server-owned origin and rejects injected execution fields", async () => {
   const fixture = await createServerFixture();

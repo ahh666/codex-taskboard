@@ -8,6 +8,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { withoutTaskboardLauncherEnvironment } from "../shared/codex-environment.mjs";
 import { executableCommand } from "../shared/executable-command.mjs";
+import { AI_SANDBOX_MODES } from "../shared/domain.mjs";
 import { composerReferencePersistence } from "./composer-reference.mjs";
 import { ApiError } from "./database.mjs";
 
@@ -988,6 +989,21 @@ export async function loadSlashCommands(platform = process.platform) {
   });
 }
 
+export function unavailableAiCatalog() {
+  return {
+    available: false,
+    models: [],
+    skills: [],
+    commands: [],
+    sandboxes: [...AI_SANDBOX_MODES],
+  };
+}
+
+async function optionalCatalogSource(promise) {
+  const [settled] = await Promise.allSettled([promise]);
+  return settled.status === "fulfilled" ? settled.value : [];
+}
+
 export async function discoverAiCatalog({
   codexExecutable,
   workspacePath,
@@ -1004,28 +1020,28 @@ export async function discoverAiCatalog({
       maxBuffer: CATALOG_MAX_BUFFER,
       windowsHide: true,
     }),
-    listSkills(codexExecutable, workspacePath, environment),
-    loadSlashCommands(),
+    optionalCatalogSource(listSkills(codexExecutable, workspacePath, environment)),
+    optionalCatalogSource(loadSlashCommands()),
   ]);
   const modelCatalog = JSON.parse(modelResult.stdout);
   return {
     models: sanitizeModels(modelCatalog?.models),
     skills: sanitizeSkills(skillEntries),
     commands,
-    sandboxes: ["read-only", "workspace-write", "danger-full-access"],
+    sandboxes: [...AI_SANDBOX_MODES],
   };
 }
 
 export async function discoverAppServerAiCatalog({ appServer, workspacePath }) {
   const [modelResult, skillEntries, commands] = await Promise.all([
     appServer.request("model/list", { cursor: null, limit: 100, includeHidden: false }),
-    appServer.listSkills(workspacePath, { forceReload: false }),
-    loadSlashCommands(),
+    optionalCatalogSource(appServer.listSkills(workspacePath, { forceReload: false })),
+    optionalCatalogSource(loadSlashCommands()),
   ]);
   return {
     models: sanitizeAppServerModels(modelResult?.data),
     skills: sanitizeSkills(skillEntries),
     commands,
-    sandboxes: ["read-only", "workspace-write", "danger-full-access"],
+    sandboxes: [...AI_SANDBOX_MODES],
   };
 }

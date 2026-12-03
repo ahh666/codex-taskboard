@@ -681,6 +681,7 @@ test("project and task CRUD flow", async () => {
   assert.equal(projectResult.response.status, 201);
   assert.equal(projectResult.body.project.id, "website");
   assert.equal(projectResult.body.project.workspacePath, "/work/website");
+  assert.ok(projectResult.body.project.labels.includes("no-auto-claim"));
 
   const createResult = await request(baseUrl, "/api/tasks", {
     method: "POST",
